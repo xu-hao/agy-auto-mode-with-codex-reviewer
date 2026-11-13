@@ -7,16 +7,24 @@ Each review sends the configured Codex reviewer model a snapshot of the pending 
 | Context | Source and handling |
 | --- | --- |
 | Proposed action | Exact tool name and complete arguments. Command text is not expanded, rewritten or executed by the reviewer. |
-| User authorization | Original request and subsequent explicit user messages from the canonical Antigravity transcript. Assistant claims and tool results cannot create user authorization. |
+| User authorization | Original request and subsequent explicit user messages from canonical Antigravity logs. Subagents/swarm workers inherit these only through verified host descriptor lineage. Assistant claims and tool results cannot create user authorization. |
+| Reply context | Bounded completed assistant proposals/questions preceding genuine user turns, including `ask_question` calls, reserved outside the recent-history window. Recorded adjacency is not a verified answer pairing. |
 | Conversation evidence | Source-attributed assistant messages, previous tool calls and results, subject to upstream retention limits. |
+| Subagent lineage | Root session, verified descriptor hops, type/role/spawn step and bounded assistant delegation context. Ancestor user restrictions and revocations include turns after spawning. |
 | Working directory | An explicit `Execution context.cwd` field in model input, even when tool arguments omit `Cwd`. Its source is included separately. |
 | Execution metadata | Hook workspace paths, session step and Antigravity model. `bridge_platform` identifies the Python process's platform, not a verified target platform. |
 | Permissions and policy | Trusted operator configuration plus the upstream Guardian policy and output contract. Antigravity continues enforcing its own execution rules. |
 | Additional evidence | Public JSON requests may supply evidence; it is labelled untrusted and cannot establish authorization. |
 
-The working directory, environment metadata and original request are reserved outside the bounded assistant/tool transcript. They are counted toward the full input budget. The pending action is kept complete; a request that cannot fit the required context fails instead of approving a partially rendered action.
+The working directory, environment metadata, original request and retained user/reply context are reserved outside the bounded assistant/tool transcript. They are counted toward the full input budget. The pending action is kept complete; a request that cannot fit the required context fails instead of approving a partially rendered action.
 
 Conversation and tool evidence can include private file excerpts or secrets. Material included in the retained model input is sent to the configured provider. Audit logs deliberately store less than the complete review context; see [auditing](auditing.md).
+
+For `invoke_subagent` and `swarm`, the bridge follows `.system_generated/subagents/<child_uuid>.json` parent claims until it finds explicit user authorization, up to eight hops. Every hop must have exactly one verified, live parent descriptor and a valid spawn record. Missing, ambiguous, killed, cyclic, symlinked or insecure lineage blocks review. A compact ancestor log with truncated user input requires complete, consistent `transcript_full.jsonl` evidence. The native reviewer receives `RetainedContextScope` plus role-labeled root user messages and bounded assistant spawn context through upstream `GuardianRootMessage`. The child's history keeps its own original roles. A delegation brief claiming “the user approved” remains assistant/tool evidence and grants no authorization. See [lineage verification](architecture.md#subagent-and-swarm-authorization).
+
+In long or compacted sessions, every genuine user turn is retained alongside up to 16 KiB of its preceding completed assistant proposal/question. A greeting followed by a real task, a proposal, “do 0.8.2”, compaction and 65 later tool steps therefore retains both the task and the proposal needed to interpret the reply. The initial request field still records the greeting; later user turns are required context too. Truncated assistant context carries an explicit incomplete-context notice, and assistant text cannot authorize actions independently. SYSTEM compaction checkpoints remain labeled, untrusted tool evidence and cannot replace genuine user input.
+
+Acting-session compact logs also recover truncated records from the sibling full log. User sequences must agree; a stale full log cannot hide a restriction already in the compact log. Both complete acting files are bound for freshness. If the full log is missing, truncated user authorization blocks review; truncated non-user evidence remains explicitly incomplete. These checks preserve available host evidence rather than recovering content already deleted from both logs. See [long-session handling](architecture.md#long-sessions-short-replies-and-compaction).
 
 ## Directory and shell handling
 
@@ -45,7 +53,7 @@ The reviewer remains model based and can make mistakes. A lack of evidence is no
 
 ## Changes during review
 
-The bridge rechecks the transcript and operator config before returning a verdict. If you add “Stop; do not deploy” while review is pending, the changed transcript invalidates the earlier review. Reusing an old verdict for a different action is blocked by request ID and binding checks.
+The bridge rechecks the acting transcript, recovery sources, verified lineage and operator config before returning a verdict. If you add “Stop; do not deploy” in a verified ancestor while a worker's review is pending, the new explicit user record invalidates the review. Killing a worker or changing any descriptor, spawn prefix or retained preceding assistant context also invalidates it. Concurrent unrelated ancestor MODEL/SYSTEM activity after the spawn step is allowed; the acting session's own logs still require exact full-file matches. Reads retry bounded concurrent growth up to three attempts. Reusing an old verdict for a different action is blocked by request ID and binding checks.
 
 Those checks protect pending review context. They do not freeze external files or eliminate the interval between the hook's final check and execution, and they do not retroactively stop a command already running.
 

@@ -28,7 +28,7 @@ class SetupTests(unittest.TestCase):
         def build(runtime):
             self.builds.append(runtime)
             binary=runtime/'build/debug/guardian-review'
-            binary.parent.mkdir(parents=True)
+            binary.parent.mkdir(parents=True, exist_ok=True)
             binary.write_text('fixture build')
         self.build_patch=patch.object(setup,'build_runtime',side_effect=build)
         self.build_patch.start();self.addCleanup(self.build_patch.stop)
@@ -87,6 +87,31 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(len(self.builds),1)
         self.assertEqual(self.probe.call_count,2)
         self.assertTrue((self.workspace/'.agents/hooks.json').exists())
+
+    def test_upgrade_rebuilds_native_source_and_next_hook_loads_updated_bridge(self):
+        self.install()
+        hook_path = self.workspace/'.agents/hooks.json'
+        old_hooks = hook_path.read_bytes()
+        import shlex
+        argv = shlex.split(json.loads(old_hooks)[bridge.HOOK_NAME]['PreToolUse'][0]['hooks'][0]['command'])
+        native_source = self.runtime/'native/src/main.rs'
+        native_source.write_text(native_source.read_text()+'\n// previous installed native source\n')
+        installed_bridge = self.runtime/'guardian_bridge/bridge.py'
+        installed_bridge.write_text(installed_bridge.read_text()+"\nFAILURE = 'previous installed bridge'\n")
+        setup.private_json(setup.state_path(self.runtime), {'project':setup.PROJECT,
+            'build_fingerprint':setup.fingerprint(self.runtime)})
+        before = subprocess.run(argv, input=b'{', capture_output=True, check=True)
+        self.assertTrue(json.loads(before.stdout)['reason'].startswith('previous installed bridge'))
+
+        self.install()
+        self.assertEqual(len(self.builds), 2)
+        self.assertEqual(native_source.read_bytes(), (setup.SOURCE/'native/src/main.rs').read_bytes())
+        self.assertEqual(installed_bridge.read_bytes(), (setup.SOURCE/'guardian_bridge/bridge.py').read_bytes())
+        self.assertEqual(hook_path.read_bytes(), old_hooks)
+        self.assertEqual(setup.read_state(self.runtime)['build_fingerprint'], setup.fingerprint(self.runtime))
+        after = subprocess.run(argv, input=b'{', capture_output=True, check=True)
+        self.assertTrue(json.loads(after.stdout)['reason'].startswith(bridge.FAILURE))
+        self.assertNotIn('previous installed bridge', after.stdout.decode())
 
     def test_install_preserves_custom_policy_and_other_hooks(self):
         self.config.parent.mkdir()
